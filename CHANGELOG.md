@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] - 2026-12-18
+
+### Fixed
+
+- Support the renamed `antigravity-app` Linux binary introduced in Google Antigravity `2.42.0` (while keeping backward compatibility with `antigravity`) across archive extraction, existing installation validation, desktop integration, and `/proc` process detection.
+
+### Changed
+
+- Read `desktopName` from `package.json` in `resources/app.asar` (falling back to `antigravity.desktop`) to set the `.desktop` filename and `StartupWMClass` (`antigravity-app.desktop` / `antigravity-app` on `2.42.0+`), while safely migrating any previous `antigravity.desktop` created by `ag-setup` and keeping `~/.local/bin/antigravity` pointing to the active binary.
+
 ## [0.10.0] - 2026-11-25
 
 ### Added
@@ -45,6 +55,7 @@ Initial public beta release of `ag-setup`.
 - Safety guardrails: Linux-only check, root/`sudo` refusal, strict validation of `DEST_DIR` and XDG directory variables, and protection against overwriting non-Antigravity directories.
 - MIT `LICENSE`, public `README.md`, and GitHub Actions lint workflow (`bash -n` and `shellcheck`).
 
+[0.10.1]: https://github.com/cyniqc/ag-setup/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/cyniqc/ag-setup/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/cyniqc/ag-setup/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/cyniqc/ag-setup/releases/tag/v0.9.0
