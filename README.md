@@ -33,12 +33,12 @@ Then run `ag-setup` to install or update Google Antigravity.
 1. Checks the latest release via the official Google Antigravity Hub release feed (falling back to [antigravity.google/download](https://antigravity.google/download)) and validates that the download URL points to an allowed official Google host and path prefix.
 2. Compares the remote version with the locally installed version, if any (read from `resources/app.asar`, using SemVer comparison including pre-releases).
 3. Downloads the Linux archive matching the system architecture (`linux-x64` or `linux-arm`) over HTTPS only using `curl` or `wget` when Antigravity is not installed or a newer version is available.
-4. Validates every `tar` archive path (rejecting absolute paths and `..` traversal), extracts into a temporary staging directory with `--no-same-owner`, and verifies that the `antigravity` binary is present before touching any existing installation.
+4. Validates every `tar` archive path (rejecting absolute paths and `..` traversal), extracts into a temporary staging directory with `--no-same-owner`, and verifies that the Antigravity binary (`antigravity-app` or `antigravity`) is present before touching any existing installation.
 5. Prompts for confirmation before gracefully closing Antigravity processes tied to `DEST_DIR` if it is currently running (unless `--yes` is passed).
 6. Installs or replaces the application atomically, with automatic rollback on error or interruption (`SIGINT` / `SIGTERM`).
 7. Sets up desktop integration:
    - validates the PNG signature and extracts the official icon to `~/.local/share/icons/hicolor/512x512/apps/antigravity.png`;
-   - creates the `~/.local/share/applications/antigravity.desktop` launcher (with `antigravity://` URL scheme support);
+   - creates the `~/.local/share/applications/antigravity-app.desktop` launcher (matching the app's `desktopName`, migrating any previous `antigravity.desktop` created by `ag-setup`, with `antigravity://` URL scheme support);
    - creates the `~/.local/bin/antigravity` symlink so you can launch `antigravity` from the terminal.
 8. Cleans up the downloaded archive and temporary directories.
 
@@ -105,6 +105,7 @@ To remove Google Antigravity and the desktop integration installed by `ag-setup`
 rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/antigravity"
 rm -f "${BIN_DIR:-$HOME/.local/bin}/antigravity" \
       "${BIN_DIR:-$HOME/.local/bin}/ag-setup" \
+      "${DESKTOP_DIR:-$HOME/.local/share/applications}/antigravity-app.desktop" \
       "${DESKTOP_DIR:-$HOME/.local/share/applications}/antigravity.desktop" \
       "${ICON_DIR:-$HOME/.local/share/icons/hicolor/512x512/apps}/antigravity.png"
 ```

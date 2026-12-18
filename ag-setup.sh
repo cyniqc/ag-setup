@@ -207,6 +207,20 @@ validate_dest_dir() {
     done
 }
 
+find_app_binary() {
+    local dir="$1"
+    local candidate
+
+    for candidate in "antigravity-app" "antigravity"; do
+        if [ -f "$dir/$candidate" ]; then
+            printf '%s\n' "$dir/$candidate"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
 validate_existing_dest_dir() {
     if [ -L "$DEST_DIR" ] || { [ -e "$DEST_DIR" ] && [ ! -d "$DEST_DIR" ]; }; then
         echo "Error: '$DEST_DIR' exists and is not a regular directory." >&2
@@ -214,7 +228,7 @@ validate_existing_dest_dir() {
     fi
 
     if [ -d "$DEST_DIR" ] && [ -n "$(ls -A "$DEST_DIR" 2>/dev/null)" ]; then
-        if [ ! -f "$DEST_DIR/antigravity" ] \
+        if ! find_app_binary "$DEST_DIR" >/dev/null \
             && [ ! -f "$DEST_DIR/resources/app.asar" ] \
             && [ ! -d "$DEST_DIR/resources/app" ]; then
             echo "Error: '$DEST_DIR' already exists, is not empty, and does not look like a Google Antigravity installation. Refusing to overwrite it." >&2
@@ -307,6 +321,7 @@ read_app_resource() {
     python3 - "$install_dir" "$resource_name" "$mode" "$output_path" <<'PY'
 import json
 import os
+import re
 import struct
 import sys
 
@@ -365,6 +380,26 @@ try:
         if not isinstance(ver, str) or not ver:
             sys.exit(1)
         print(ver)
+    elif mode == "json-desktop-name":
+        pkg = json.loads(data.decode("utf-8"))
+        desktop_name = pkg.get("desktopName", "") if isinstance(pkg, dict) else ""
+        if not isinstance(desktop_name, str):
+            sys.exit(1)
+        desktop_name = desktop_name.strip()
+        if not desktop_name:
+            sys.exit(1)
+        if not desktop_name.endswith(".desktop"):
+            desktop_name = f"{desktop_name}.desktop"
+        stem = desktop_name[:-len(".desktop")]
+        if (
+            not stem
+            or "/" in desktop_name
+            or "\\" in desktop_name
+            or ".." in desktop_name
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", stem)
+        ):
+            sys.exit(1)
+        print(desktop_name)
     else:
         if mode == "png-file" and (not output_path or not data.startswith(PNG_MAGIC)):
             sys.exit(1)
@@ -386,6 +421,21 @@ get_local_version() {
     [ -d "$dir" ] || return 0
 
     read_app_resource "$dir" "package.json" "json-version" 2>/dev/null || true
+}
+
+get_app_desktop_name() {
+    local dir="${1:-$DEST_DIR}"
+    local desktop_name=""
+
+    if [ -d "$dir" ]; then
+        desktop_name="$(read_app_resource "$dir" "package.json" "json-desktop-name" 2>/dev/null || true)"
+    fi
+
+    if [ -n "$desktop_name" ]; then
+        printf '%s\n' "$desktop_name"
+    else
+        printf 'antigravity.desktop\n'
+    fi
 }
 
 extract_app_icon() {
@@ -435,9 +485,15 @@ PY
 }
 
 setup_desktop_integration() {
+    local app_bin
+    if ! app_bin="$(find_app_binary "$DEST_DIR")"; then
+        echo "Error: unable to find Antigravity binary in '$DEST_DIR'." >&2
+        return 1
+    fi
+
     mkdir -p "$BIN_DIR"
     if [ ! -e "$BIN_DIR/antigravity" ] || [ -L "$BIN_DIR/antigravity" ]; then
-        ln -sfn "$DEST_DIR/antigravity" "$BIN_DIR/antigravity"
+        ln -sfn "$app_bin" "$BIN_DIR/antigravity"
     else
         echo "Warning: '$BIN_DIR/antigravity' already exists and is not a symlink; it was not replaced." >&2
     fi
@@ -457,9 +513,11 @@ setup_desktop_integration() {
     fi
 
     mkdir -p "$DESKTOP_DIR"
-    local desktop_file="$DESKTOP_DIR/antigravity.desktop"
-    local exec_cmd
-    exec_cmd="$(format_desktop_exec "$DEST_DIR/antigravity")"
+    local desktop_name wm_class desktop_file exec_cmd
+    desktop_name="$(get_app_desktop_name "$DEST_DIR")"
+    wm_class="${desktop_name%.desktop}"
+    desktop_file="$DESKTOP_DIR/$desktop_name"
+    exec_cmd="$(format_desktop_exec "$app_bin")"
 
     cat > "$desktop_file" <<EOF
 [Desktop Entry]
@@ -470,10 +528,26 @@ Icon=$icon_value
 Terminal=false
 Type=Application
 Categories=Development;IDE;
-StartupWMClass=antigravity
+StartupWMClass=$wm_class
 MimeType=x-scheme-handler/antigravity;
 EOF
     chmod 644 "$desktop_file"
+
+    local old_name old_desktop old_exec_legacy="" old_exec_new=""
+    for old_name in "antigravity.desktop" "antigravity-app.desktop"; do
+        [ "$old_name" = "$desktop_name" ] && continue
+        old_desktop="$DESKTOP_DIR/$old_name"
+        if [ -f "$old_desktop" ] && [ ! -L "$old_desktop" ]; then
+            if [ -z "$old_exec_legacy" ]; then
+                old_exec_legacy="Exec=$(format_desktop_exec "$DEST_DIR/antigravity")"
+                old_exec_new="Exec=$(format_desktop_exec "$DEST_DIR/antigravity-app")"
+            fi
+            if grep -qxF "$old_exec_legacy" "$old_desktop" || grep -qxF "$old_exec_new" "$old_desktop"; then
+                rm -f "$old_desktop"
+                echo "Info: migrated desktop launcher from '$old_name' to '$desktop_name'."
+            fi
+        fi
+    done
 
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
@@ -493,7 +567,10 @@ warn_if_not_in_path() {
 }
 
 desktop_integration_complete() {
-    local desktop_file="$DESKTOP_DIR/antigravity.desktop"
+    local desktop_name desktop_file
+    find_app_binary "$DEST_DIR" >/dev/null || return 1
+    desktop_name="$(get_app_desktop_name "$DEST_DIR")"
+    desktop_file="$DESKTOP_DIR/$desktop_name"
     [ -f "$desktop_file" ] && [ -e "$BIN_DIR/antigravity" ] || return 1
     [ -f "$ICON_DIR/antigravity.png" ] || grep -qxF "Icon=applications-development" "$desktop_file"
 }
@@ -1146,8 +1223,11 @@ real_dest = os.path.realpath(sys.argv[1])
 if not real_dest:
     sys.exit(0)
 
-target = os.path.join(real_dest, "antigravity")
-deleted_target = f"{target} (deleted)"
+base_targets = [
+    os.path.join(real_dest, bin_name)
+    for bin_name in ("antigravity-app", "antigravity")
+]
+targets = set(base_targets) | {f"{t} (deleted)" for t in base_targets}
 
 try:
     entries = os.scandir("/proc")
@@ -1163,7 +1243,7 @@ with entries:
             exe_target = os.readlink(f"/proc/{name}/exe")
         except OSError:
             continue
-        if exe_target == target or exe_target == deleted_target:
+        if exe_target in targets:
             print(name)
 PY
 }
@@ -1333,7 +1413,7 @@ close_antigravity() {
 
 install_archive() {
     local archive_path="$1"
-    local parent_dir install_root had_dotglob=0 had_nullglob=0
+    local parent_dir install_root app_bin had_dotglob=0 had_nullglob=0
     local entries=()
 
     validate_existing_dest_dir
@@ -1363,11 +1443,11 @@ install_archive() {
         install_root="${entries[0]}"
     fi
 
-    if [ ! -f "$install_root/antigravity" ]; then
-        echo "Error: extracted archive does not contain the 'antigravity' binary." >&2
+    if ! app_bin="$(find_app_binary "$install_root")"; then
+        echo "Error: extracted archive does not contain the Antigravity binary ('antigravity-app' or 'antigravity')." >&2
         exit 1
     fi
-    [ -x "$install_root/antigravity" ] || chmod 755 "$install_root/antigravity"
+    [ -x "$app_bin" ] || chmod 755 "$app_bin"
 
     chmod 755 "$install_root"
 
